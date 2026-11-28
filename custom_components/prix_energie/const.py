@@ -22,7 +22,12 @@ TRVE_DATASET_API: Final = (
 )
 # Last-resort direct link to the "Option Base" CSV (known resource id).
 TRVE_BASE_FALLBACK_CSV: Final = "https://www.data.gouv.fr/fr/datasets/r/c13d05e5-9e55-4d03-bf7e-042a2ade7e49"
-# Monthly gas reference price (prix repère de vente de gaz naturel, GRDF zone).
+# Monthly gas reference price (prix repère de vente de gaz naturel, GRDF zone):
+# CRE open data workbook (fixed URL, updated every month, made for machines),
+# with the web page as a fallback.
+PRVG_OPEN_DATA_XLSX: Final = (
+    "https://www.cre.fr/fileadmin/Documents/Open_data/Marches_de_detail/OPEN_DATA_GRDF.xlsx"
+)
 PRVG_PAGE: Final = (
     "https://www.cre.fr/consommateurs/prix-reperes-et-references/"
     "prix-repere-de-vente-de-gaz-naturel-a-destination-des-clients-residentiels.html"
@@ -62,6 +67,9 @@ CONF_WATER_SUBSCRIPTION: Final = "water_subscription"
 
 SOURCE_REGULATED: Final = "regulated"  # TRVE (elec) / PRVG (gas)
 SOURCE_CUSTOM: Final = "custom"
+
+GAS_DATA_OPEN_DATA: Final = "open_data"
+GAS_DATA_WEB_PAGE: Final = "web_page"
 
 POWERS_KVA: Final = [3, 6, 9, 12, 15, 18, 24, 30, 36]
 

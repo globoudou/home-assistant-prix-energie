@@ -11,7 +11,7 @@ import io
 import re
 import unicodedata
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from html.parser import HTMLParser
 
 MONTHS_FR = {
@@ -384,7 +384,11 @@ def parse_prvg_html(html: str, today: date) -> GasGrid:
         grids.append(grid)
     if not grids:
         raise ParseError("no gas reference price table found")
+    return _pick_grid(grids, today)
 
+
+def _pick_grid(grids: list[GasGrid], today: date) -> GasGrid:
+    """Choose the grid of the current month (else the latest past one)."""
     month = date(today.year, today.month, 1)
     dated = [g for g in grids if g.period is not None]
     exact = [g for g in dated if g.period == month]
@@ -399,3 +403,225 @@ def parse_prvg_html(html: str, today: date) -> GasGrid:
     # Only future grids are published (published ahead of time): use the
     # earliest one rather than nothing.
     return min(dated, key=lambda g: g.period)
+
+
+# --------------------------------------------------------------------------
+# PRVG open data workbook (OPEN_DATA_GRDF.xlsx)
+# --------------------------------------------------------------------------
+
+_COOKING_RE = re.compile(r"cuisson|eau chaude|\bb0\b|\bp011\b")
+_HEATING_RE = re.compile(r"chauffage|\bb1\b|\bp012\b")
+_SUB_RE = re.compile(r"abonnement|part fixe")
+_KWH_RE = re.compile(r"kwh|mwh|part variable|prix moyen")
+_RANGE_RE = re.compile(r"fourchette|basse|haute|\bmin|\bmax")
+_DATE_COL_RE = re.compile(r"date|mois|periode|debut|application|grille")
+_NOT_DATE_COL_RE = re.compile(r"publication|\bfin\b")
+_PROFILE_COL_RE = re.compile(r"profil|consommateur|usage|categorie")
+
+
+def _norm(cell: object) -> str:
+    return strip_accents(str(cell)).lower() if cell is not None else ""
+
+
+def _profile_of(text: str) -> str | None:
+    if _COOKING_RE.search(text):
+        return "cooking"
+    if _HEATING_RE.search(text):
+        return "heating"
+    return None
+
+
+def _cell_str(cell: object) -> str:
+    if cell is None:
+        return ""
+    if isinstance(cell, float):
+        return repr(cell)
+    return str(cell)
+
+
+def _cell_date(cell: object) -> date | None:
+    """First day of the month a cell refers to (Excel serial or text)."""
+    if cell is None:
+        return None
+    if isinstance(cell, float):
+        if 30000 < cell < 80000:  # Excel serial date, 1982-2119
+            day = date(1899, 12, 30) + timedelta(days=int(cell))
+            return date(day.year, day.month, 1)
+        return None
+    text = str(cell)
+    parsed = parse_date(text)
+    if parsed is not None:
+        return date(parsed.year, parsed.month, 1)
+    return _month_in(text)
+
+
+def _ffill(row: list, start: int = 1) -> list:
+    """Repeat merged header cells to the right (values from ``start`` on)."""
+    out = list(row)
+    last = None
+    for idx in range(len(out)):
+        if out[idx] not in (None, ""):
+            last = out[idx] if idx >= start else None
+        elif last is not None:
+            out[idx] = last
+    return out
+
+
+def _plausible(grid: GasGrid) -> bool:
+    ok = False
+    for sub, kwh in (
+        (grid.cooking_subscription, grid.cooking_kwh),
+        (grid.heating_subscription, grid.heating_kwh),
+    ):
+        if kwh is None:
+            continue
+        if not 0.02 <= kwh <= 1 or (sub is not None and not 5 <= sub <= 3000):
+            return False
+        ok = True
+    return ok
+
+
+def _blocks(rows: list[list]) -> list[GasGrid]:
+    """Layout 1: one block per month, laid out like the web page table."""
+    grids: list[GasGrid] = []
+    floor = 0  # rows above this belong to the previous block
+    for i, row in enumerate(rows):
+        label_col = next(
+            (
+                c
+                for c, cell in enumerate(row)
+                if isinstance(cell, str) and _norm(cell).startswith("abonnement")
+            ),
+            None,
+        )
+        if label_col is None:
+            continue
+        end = i + 1
+        while end < min(len(rows), i + 8):
+            labels = " ".join(_norm(c) for c in rows[end][: label_col + 1])
+            if not labels.strip() or _norm(
+                rows[end][label_col] if len(rows[end]) > label_col else ""
+            ).startswith("abonnement"):
+                break
+            end += 1
+        width = max(len(r) for r in rows[i:end]) - label_col
+        header = [
+            _ffill([_cell_str(c) for c in r[label_col:]] + [""] * width)[:width]
+            for r in rows[max(floor, i - 4) : i]
+        ]
+        body = [[_cell_str(c) for c in r[label_col:]] for r in rows[i:end]]
+        grid = _grid_from_table(header + body)
+        floor = end
+        if grid is None or not _plausible(grid):
+            continue
+        # The month: left of the labels in the block, else the closest row above.
+        for r in rows[i:end]:
+            grid.period = next((d for d in map(_cell_date, r[:label_col]) if d), None)
+            if grid.period:
+                break
+        for r in reversed(rows[max(0, i - 6) : i]):
+            if grid.period:
+                break
+            grid.period = next((d for d in map(_cell_date, r) if d), None)
+        grids.append(grid)
+    return grids
+
+
+def _columns(rows: list[list]) -> list[GasGrid]:
+    """Layout 2: a table with one line per month (or per month and profile)."""
+    for h, _ in enumerate(rows[:40]):
+        # Upper header level (merged cells span to the right, up to the row's width).
+        upper = _ffill(list(rows[h - 1]) + [None] * len(rows[h]), start=0) if h else []
+        names = [
+            f"{_norm(upper[c]) if c < len(upper) else ''} {_norm(cell)}".strip()
+            for c, cell in enumerate(rows[h])
+        ]
+        date_col = next(
+            (c for c, n in enumerate(names) if _DATE_COL_RE.search(n) and not _NOT_DATE_COL_RE.search(n)),
+            None,
+        )
+        if date_col is None:  # unnamed: the column whose cells below are dates
+            date_col = next(
+                (
+                    c
+                    for c in range(len(names))
+                    if sum(1 for r in rows[h + 1 : h + 13] if c < len(r) and _cell_date(r[c])) >= 2
+                ),
+                None,
+            )
+        if date_col is None:
+            continue
+        profile_col = next(
+            (c for c, n in enumerate(names) if _PROFILE_COL_RE.search(n) and c != date_col), None
+        )
+        cols: list[tuple[int, str | None, str]] = []  # (column, profile, sub|kwh)
+        for c, name in enumerate(names):
+            if c in (date_col, profile_col) or not re.search(r"\bttc\b", name):
+                continue
+            if _RANGE_RE.search(name):
+                continue
+            kind = "sub" if _SUB_RE.search(name) else "kwh" if _KWH_RE.search(name) else None
+            if kind:
+                cols.append((c, _profile_of(name), kind))
+        if not cols:
+            continue
+        by_month: dict[date, dict[str, dict[str, float | None]]] = {}
+        for row in rows[h + 1 :]:
+            period = _cell_date(row[date_col]) if date_col < len(row) else None
+            if period is None:
+                continue
+            row_profile = _profile_of(_norm(row[profile_col])) if profile_col is not None else None
+            for c, col_profile, kind in cols:
+                profile = col_profile or row_profile
+                value = row[c] if c < len(row) else None
+                number = value if isinstance(value, float) else parse_number(_cell_str(value) or None)
+                if profile is None or number is None:
+                    continue
+                if kind == "kwh" and number > 5:  # €/MWh
+                    number /= 1000
+                by_month.setdefault(period, {}).setdefault(profile, {})[kind] = number
+        grids = []
+        for period, prof in by_month.items():
+            grid = GasGrid(
+                period=period,
+                cooking_subscription=prof.get("cooking", {}).get("sub"),
+                cooking_kwh=prof.get("cooking", {}).get("kwh"),
+                heating_subscription=prof.get("heating", {}).get("sub"),
+                heating_kwh=prof.get("heating", {}).get("kwh"),
+            )
+            if _plausible(grid):
+                grids.append(grid)
+        if grids:
+            return grids
+    return []
+
+
+def _sheet_priority(name: str) -> int:
+    low = _norm(name)
+    if "historique" in low and "grille" in low:
+        return 0
+    if "grille" in low and "ttc" in low:
+        return 1
+    if "grille" in low:
+        return 2
+    return 3
+
+
+def parse_prvg_xlsx(raw: bytes, today: date) -> GasGrid:
+    """Extract the grid that applies to ``today`` from the CRE open data workbook."""
+    from .xlsx import XlsxError, read_xlsx
+
+    try:
+        sheets = read_xlsx(raw)
+    except XlsxError as err:
+        raise ParseError(str(err)) from err
+
+    for name in sorted(sheets, key=_sheet_priority):
+        rows = sheets[name]
+        width = max((len(r) for r in rows), default=0)
+        transposed = [[r[c] if c < len(r) else None for r in rows] for c in range(width)]
+        for grids in (_blocks(rows), _columns(rows), _columns(transposed)):
+            dated = [g for g in grids if g.period is not None]
+            if dated:
+                return _pick_grid(dated, today)
+    raise ParseError("no gas reference price grid found in the workbook")

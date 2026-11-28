@@ -8,6 +8,7 @@ from custom_components.prix_energie.parsers import (
     ParseError,
     classify_trve_resource,
     parse_prvg_html,
+    parse_prvg_xlsx,
     parse_trve_csv,
 )
 from custom_components.prix_energie.schedule import (
@@ -90,3 +91,29 @@ def test_schedule():
 )
 def test_state_off_peak(state, expected):
     assert state_is_off_peak(state) is expected
+
+
+@pytest.mark.parametrize(
+    "workbook", ["PRVG_XLSX_BLOCKS", "PRVG_XLSX_COLUMNS", "PRVG_XLSX_TRANSPOSED", "PRVG_XLSX_LONG"]
+)
+def test_prvg_xlsx_layouts(workbook):
+    from . import fixtures
+
+    raw = getattr(fixtures, workbook)
+    oct_grid = parse_prvg_xlsx(raw, date(2026, 10, 25))
+    assert oct_grid.period == date(2026, 10, 1)
+    assert oct_grid.for_profile("cooking") == pytest.approx((149.8, 0.188))
+    assert oct_grid.for_profile("heating") == pytest.approx((357.1, 0.155))
+    nov_grid = parse_prvg_xlsx(raw, date(2026, 11, 28))
+    assert nov_grid.for_profile("heating") == pytest.approx((360.79, 0.1576))
+    # December not published yet: the latest grid is used.
+    assert parse_prvg_xlsx(raw, date(2026, 12, 1)).period == date(2026, 11, 1)
+
+
+def test_prvg_xlsx_invalid():
+    with pytest.raises(ParseError):
+        parse_prvg_xlsx(b"<html>not a workbook</html>", date(2026, 10, 25))
+    from .xlsx_builder import build_xlsx
+
+    with pytest.raises(ParseError):
+        parse_prvg_xlsx(build_xlsx({"Feuil1": [["rien", 1.0]]}), date(2026, 10, 25))

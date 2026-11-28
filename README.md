@@ -7,7 +7,7 @@ Home Assistant integration that keeps **electricity, natural gas and water price
 | Energy | Source | Update |
 |---|---|---|
 | Electricity | French regulated tariff (*Tarif Bleu*, Base or Peak/Off-peak), CRE open data on [data.gouv.fr](https://www.data.gouv.fr/fr/datasets/historique-des-tarifs-reglementes-de-vente-delectricite-pour-les-consommateurs-residentiels/) — or your own contract prices | every 6 h |
-| Natural gas | CRE monthly gas reference price (*prix repère de vente de gaz*, GRDF area) from [cre.fr](https://www.cre.fr/consommateurs/prix-reperes-et-references/prix-repere-de-vente-de-gaz-naturel-a-destination-des-clients-residentiels.html) — or your own contract prices | every 6 h |
+| Natural gas | CRE monthly gas reference price (*prix repère de vente de gaz*, GRDF area), read from the CRE open data workbook [`OPEN_DATA_GRDF.xlsx`](https://www.cre.fr/fileadmin/Documents/Open_data/Marches_de_detail/OPEN_DATA_GRDF.xlsx), with the [cre.fr page](https://www.cre.fr/consommateurs/prix-reperes-et-references/prix-repere-de-vente-de-gaz-naturel-a-destination-des-clients-residentiels.html) as a fallback — or your own contract prices | every 6 h |
 | Water | Your own price (there is no reliable national, up-to-date open data source per municipality) | — |
 
 All prices are **all taxes included (TTC)**.
@@ -55,7 +55,7 @@ One device per energy.
 | Water price | €/m³ | |
 | Water subscription | € (per year) | |
 
-Useful attributes: `source`, `valid_from` (start date of the regulated tariff), `period` (gas grid month, or `hp`/`hc`), `stale` (no regulated row covers today yet — last known one is used), `last_errors`.
+Useful attributes: `source`, `valid_from` (start date of the regulated tariff), `period` (gas grid month, or `hp`/`hc`), `data_source` (gas: `open_data` or `web_page` when the workbook could not be read), `stale` (electricity: no regulated row covers today yet; gas: the grid in use is from a past month, i.e. the sources have not been read since — the last known values are used), `last_errors`.
 
 Prices are cached on disk: if data.gouv.fr or cre.fr is unreachable, sensors keep their last known value instead of becoming unavailable (which would break cost tracking).
 

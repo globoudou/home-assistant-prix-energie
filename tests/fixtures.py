@@ -53,3 +53,83 @@ DATASET_JSON = {
         },
     ]
 }
+
+
+# --- CRE open data workbook (OPEN_DATA_GRDF.xlsx), three plausible layouts ---
+from datetime import date as _date  # noqa: E402
+
+from .xlsx_builder import build_xlsx, serial  # noqa: E402
+
+OCT, NOV = serial(_date(2026, 10, 1)), serial(_date(2026, 11, 1))
+
+# Layout 1: one block per month on "Historique grilles", like the web page.
+PRVG_XLSX_BLOCKS = build_xlsx(
+    {
+        "Lisez-moi": [["Données relatives à la construction du prix repère de vente de gaz"]],
+        "Historique grilles": [
+            ["Historique des grilles du prix repère, zone GRDF"],
+            [],
+            ["Grille au", OCT],
+            [None, "Cuisson/eau chaude", None, "Chauffage", None],
+            [None, "HT", "TTC", "HT", "TTC"],
+            ["Abonnement (€/an)", 110.0, 149.8, 250.0, 357.1],
+            ["Prix par kWh moyen (€/kWh)", 0.14, 0.188, 0.113, 0.155],
+            ["Prix par kWh fourchette basse (€/kWh)", 0.138, 0.1856, 0.10665, 0.14798],
+            [],
+            ["Grille au 1er novembre 2026"],
+            [None, "Cuisson/eau chaude", None, "Chauffage", None],
+            [None, "HT", "TTC", "HT", "TTC"],
+            ["Abonnement (€/an)", 112.84, 152.46, 252.04, 360.79],
+            ["Prix par kWh moyen (€/kWh)", 0.1419, 0.19027, 0.11467, 0.1576],
+        ],
+    }
+)
+
+# Layout 2: one line per month, two header levels, €/MWh, inline strings.
+PRVG_XLSX_COLUMNS = build_xlsx(
+    {
+        "Historique grilles": [
+            ["Date d'application", "Cuisson / eau chaude (B0)", None, None, None, "Chauffage (B1)"],
+            [
+                None,
+                "Abonnement HT (€/an)",
+                "Abonnement TTC (€/an)",
+                "Part variable moyenne HT (€/MWh)",
+                "Part variable moyenne TTC (€/MWh)",
+                "Abonnement HT (€/an)",
+                "Abonnement TTC (€/an)",
+                "Part variable moyenne HT (€/MWh)",
+                "Part variable moyenne TTC (€/MWh)",
+            ],
+            [OCT, 110.0, 149.8, 140.0, 188.0, 250.0, 357.1, 113.0, 155.0],
+            [NOV, 112.84, 152.46, 141.9, 190.27, 252.04, 360.79, 114.67, 157.6],
+        ]
+    },
+    shared_strings=False,
+)
+
+# Layout 3: months across, one line per (profile, price); profile codes.
+PRVG_XLSX_TRANSPOSED = build_xlsx(
+    {
+        "Grille tarifaire TTC": [
+            [None, OCT, NOV],
+            ["P011 - abonnement TTC (€/an)", 149.8, 152.46],
+            ["P011 - prix moyen TTC (€/kWh)", 0.188, 0.19027],
+            ["P012 - abonnement TTC (€/an)", 357.1, 360.79],
+            ["P012 - prix moyen TTC (€/kWh)", 0.155, 0.1576],
+        ]
+    }
+)
+
+# Layout 2b: long table with a profile column and text months.
+PRVG_XLSX_LONG = build_xlsx(
+    {
+        "Historique grilles": [
+            ["Mois", "Profil", "Abonnement TTC (€/an)", "Prix moyen TTC (€/kWh)", "Fourchette basse TTC"],
+            ["octobre 2026", "Cuisson / eau chaude", 149.8, 0.188, 0.1856],
+            ["octobre 2026", "Chauffage", 357.1, 0.155, 0.14798],
+            ["novembre 2026", "Cuisson / eau chaude", 152.46, 0.19027, 0.1876],
+            ["novembre 2026", "Chauffage", 360.79, 0.1576, 0.14798],
+        ]
+    }
+)
