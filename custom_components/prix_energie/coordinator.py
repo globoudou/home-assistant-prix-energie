@@ -38,7 +38,10 @@ from .const import (
     ENERGY_GAS,
     ENERGY_WATER,
     GAS_COOKING,
+    GAS_DATA_OPEN_DATA,
+    GAS_DATA_WEB_PAGE,
     OPTION_BASE,
+    PRVG_OPEN_DATA_XLSX,
     PRVG_PAGE,
     SOURCE_REGULATED,
     STORAGE_VERSION,
@@ -50,6 +53,7 @@ from .parsers import (
     ParseError,
     classify_trve_resource,
     parse_prvg_html,
+    parse_prvg_xlsx,
     parse_trve_csv,
 )
 
@@ -85,6 +89,8 @@ class GasPrices:
     kwh_per_m3: float
     source: str = "custom"
     period: str | None = None
+    data_source: str | None = None  # open_data | web_page
+    stale: bool = False
 
     @property
     def m3(self) -> float | None:
@@ -155,6 +161,12 @@ class PrixEnergieCoordinator(DataUpdateCoordinator[PriceData]):
                 continue
         return raw.decode("utf-8", errors="replace")
 
+    async def _get_bytes(self, url: str) -> bytes:
+        session = async_get_clientsession(self.hass)
+        async with session.get(url, timeout=TIMEOUT, headers=HEADERS) as resp:
+            resp.raise_for_status()
+            return await resp.read()
+
     async def _get_json(self, url: str) -> Any:
         session = async_get_clientsession(self.hass)
         async with session.get(url, timeout=TIMEOUT, headers=HEADERS) as resp:
@@ -208,8 +220,17 @@ class PrixEnergieCoordinator(DataUpdateCoordinator[PriceData]):
         raise UpdateFailed(f"TRVE {option} download failed: {last_err}")
 
     async def _fetch_prvg(self, today: date) -> dict[str, Any]:
-        grid = parse_prvg_html(await self._get_text(PRVG_PAGE), today)
+        """Gas grid from the CRE open data workbook, else from the web page."""
+        try:
+            raw = await self._get_bytes(PRVG_OPEN_DATA_XLSX)
+            grid = await self.hass.async_add_executor_job(parse_prvg_xlsx, raw, today)
+            data_source = GAS_DATA_OPEN_DATA
+        except (aiohttp.ClientError, TimeoutError, ParseError) as err:
+            _LOGGER.warning("CRE open data workbook unusable (%s), falling back to the web page", err)
+            grid = parse_prvg_html(await self._get_text(PRVG_PAGE), today)
+            data_source = GAS_DATA_WEB_PAGE
         return {
+            "data_source": data_source,
             "cooking": [grid.cooking_subscription, grid.cooking_kwh],
             "heating": [grid.heating_subscription, grid.heating_kwh],
             "period": grid.period.isoformat() if grid.period else None,
@@ -298,13 +319,19 @@ class PrixEnergieCoordinator(DataUpdateCoordinator[PriceData]):
         if conf.get(CONF_GAS_SOURCE) == SOURCE_REGULATED:
             grid = self._cache.get("prvg") or {}
             sub, kwh = (grid.get(profile) or [None, None])[:2]
+            period = grid.get("period")
+            # The grid changes every month: one from a past month means the
+            # sources have not been read successfully since.
+            this_month = dt_util.now().date().replace(day=1).isoformat()
             return GasPrices(
                 profile=profile,
                 subscription=sub,
                 kwh=kwh,
                 kwh_per_m3=coef,
                 source=SOURCE_REGULATED,
-                period=grid.get("period"),
+                period=period,
+                data_source=grid.get("data_source"),
+                stale=bool(kwh is not None and period and period < this_month),
             )
         return GasPrices(
             profile=profile,

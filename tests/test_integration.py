@@ -11,9 +11,14 @@ from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import MockConfigEntry, async_fire_time_changed
 from pytest_homeassistant_custom_component.test_util.aiohttp import AiohttpClientMocker
 
-from custom_components.prix_energie.const import DOMAIN, PRVG_PAGE, TRVE_DATASET_API
+from custom_components.prix_energie.const import (
+    DOMAIN,
+    PRVG_OPEN_DATA_XLSX,
+    PRVG_PAGE,
+    TRVE_DATASET_API,
+)
 
-from .fixtures import DATASET_JSON, PRVG_HTML, TRVE_BASE_CSV, TRVE_HPHC_CSV
+from .fixtures import DATASET_JSON, PRVG_HTML, PRVG_XLSX_CRE, TRVE_BASE_CSV, TRVE_HPHC_CSV
 
 pytestmark = pytest.mark.usefixtures("enable_custom_integrations")
 
@@ -22,6 +27,7 @@ def _mock_sources(aioclient_mock: AiohttpClientMocker) -> None:
     aioclient_mock.get(TRVE_DATASET_API, json=DATASET_JSON)
     aioclient_mock.get("https://example.test/base.csv", text=TRVE_BASE_CSV)
     aioclient_mock.get("https://example.test/hphc.csv", text=TRVE_HPHC_CSV)
+    aioclient_mock.get(PRVG_OPEN_DATA_XLSX, content=PRVG_XLSX_CRE)
     aioclient_mock.get(PRVG_PAGE, text=PRVG_HTML)
 
 
@@ -73,8 +79,8 @@ async def test_full_flow(
     assert val("sensor.maison_electricite_off_peak_price") == "0.162"
     assert val("sensor.maison_electricite_electricity_subscription") == "201.48"
     assert val("binary_sensor.maison_electricite_off_peak_hours") == "off"
-    assert val("sensor.maison_gaz_naturel_gas_price") == "0.155"
-    assert float(val("sensor.maison_gaz_naturel_gas_price_per_m3")) == pytest.approx(0.155 * 11.2)
+    assert val("sensor.maison_gaz_naturel_gas_price") == "0.14557"
+    assert float(val("sensor.maison_gaz_naturel_gas_price_per_m3")) == pytest.approx(0.14557 * 11.2, abs=1e-5)
     assert val("sensor.maison_eau_water_price") == "4.34"
     assert hass.states.get("sensor.maison_gaz_naturel_gas_price").attributes["period"] == "2026-10-01"
 
@@ -186,4 +192,70 @@ async def test_card_is_served(hass: HomeAssistant) -> None:
     config = hass.http.async_register_static_paths.call_args[0][0][0]
     assert config.url_path == "/prix_energie/prix-energie-card.js"
     assert config.path.endswith("frontend/prix-energie-card.js")
-    assert add_js.call_args[0][1] == "/prix_energie/prix-energie-card.js?v=1.2.0"
+    assert add_js.call_args[0][1] == "/prix_energie/prix-energie-card.js?v=1.3.0"
+
+
+GAS_ENTRY = {
+    "energies": ["gas"],
+    "gas_source": "regulated",
+    "gas_profile": "heating",
+    "gas_kwh_per_m3": 11.2,
+}
+GAS_PRICE = "sensor.maison_gaz_naturel_gas_price"
+
+
+async def _setup_gas(hass: HomeAssistant) -> MockConfigEntry:
+    entry = MockConfigEntry(domain=DOMAIN, title="Maison", data=GAS_ENTRY)
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    return entry
+
+
+async def test_gas_open_data_first(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, freezer: FrozenDateTimeFactory
+) -> None:
+    """The CRE workbook is used; the web page is not requested."""
+    freezer.move_to("2026-11-28 12:00:00+01:00")
+    aioclient_mock.get(PRVG_OPEN_DATA_XLSX, content=PRVG_XLSX_CRE)
+    aioclient_mock.get(PRVG_PAGE, text=PRVG_HTML)
+    await _setup_gas(hass)
+    state = hass.states.get(GAS_PRICE)
+    assert state.state == "0.1576"
+    assert state.attributes["data_source"] == "open_data"
+    assert state.attributes["period"] == "2026-11-01"
+    assert "stale" not in state.attributes
+    assert not any(str(url) == PRVG_PAGE for _, url, _, _ in aioclient_mock.mock_calls)
+
+
+async def test_gas_falls_back_to_web_page(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, freezer: FrozenDateTimeFactory
+) -> None:
+    """An unreadable workbook falls back to the web page."""
+    freezer.move_to("2026-10-25 12:00:00+01:00")
+    aioclient_mock.get(PRVG_OPEN_DATA_XLSX, content=b"<html>maintenance</html>")
+    aioclient_mock.get(PRVG_PAGE, text=PRVG_HTML)
+    await _setup_gas(hass)
+    state = hass.states.get(GAS_PRICE)
+    assert state.state == "0.155"
+    assert state.attributes["data_source"] == "web_page"
+
+
+async def test_gas_stale_when_sources_broken(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, freezer: FrozenDateTimeFactory
+) -> None:
+    """A grid from a past month kept in cache is flagged as stale."""
+    freezer.move_to("2026-11-28 12:00:00+01:00")
+    aioclient_mock.get(PRVG_OPEN_DATA_XLSX, content=PRVG_XLSX_CRE)
+    entry = await _setup_gas(hass)
+
+    freezer.move_to("2026-12-02 12:00:00+01:00")
+    aioclient_mock.clear_requests()
+    aioclient_mock.get(PRVG_OPEN_DATA_XLSX, status=404)
+    aioclient_mock.get(PRVG_PAGE, text="<html>nouveau design</html>")
+    await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    state = hass.states.get(GAS_PRICE)
+    assert state.state == "0.1576"  # last known value kept
+    assert state.attributes["stale"] is True
+    assert "prvg" in state.attributes["last_errors"]

@@ -187,6 +187,10 @@ class PriceSensor(PrixEnergieEntity, SensorEntity):
             }
             if data.gas.period:
                 attrs["period"] = data.gas.period
+            if data.gas.data_source:
+                attrs["data_source"] = data.gas.data_source
+            if data.gas.stale:
+                attrs["stale"] = True
         if self.entity_description.device_class == SensorDeviceClass.MONETARY:
             value = self.native_value
             if value is not None:
