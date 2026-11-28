@@ -133,3 +133,69 @@ PRVG_XLSX_LONG = build_xlsx(
         ]
     }
 )
+
+DEC = serial(_date(2026, 12, 1))
+
+# Real CRE layout (checked against OPEN_DATA_GRDF.xlsx of 2026-11-28): history
+# blocks dated in column A, unrounded values; next month's grid only on
+# "Grilles CP", dated by the title of "Grille tarifaire TTC".
+PRVG_XLSX_CRE = build_xlsx(
+    {
+        "Présentation": [[None, None, "Données relatives à la construction du prix repère de vente de gaz"]],
+        "Coûts d'approvisionnement": [[None, OCT, 61.22], [None, NOV, 80.47]],
+        "Grille tarifaire TTC": [
+            [],
+            [None, "Grilles tarifaires TTC prix repère au 1er décembre 2026"],
+            [None, None, "Part fixe en €/an", "Part variable avec coûts d'approvisionnement (€/MWh)"],
+            [None, "Consommateur type", None, "Minimale", "Moyenne", "Maximale"],
+            [None, "Cuisson/eau chaude", 152.45959904534607, 196.87, 201.54587259118753, 211.27],
+            [None, "Chauffage", 360.79159904534606, 159.34, 168.96090064498117, 187.75],
+        ],
+        "Grilles CP": [
+            [],
+            [None, "Grille publiée sur le site internet de la CRE"],
+            [None, None, "Cuisson/eau chaude", None, "Chauffage"],
+            [None, None, "HT", "TTC", "HT", "TTC"],
+            [
+                None,
+                "Abonnement (€/an)",
+                112.83966587112172,
+                152.45959904534607,
+                252.0396658711217,
+                360.79159904534606,
+            ],
+            [None, "Part variable moyenne (€/kWh)", 0.15128999999999998, 0.20155, 0.12414, 0.16896],
+            [None, "Part variable fourchette basse (€/kWh)", 0.1474, 0.19687000000000002, 0.11612, 0.15934],
+        ],
+        "Historique grilles": [
+            [NOV, "Cuisson/eau chaude", None, "Chauffage"],
+            [None, "HT", "TTC", "HT", "TTC"],
+            [
+                "Abonnement (€/an)",
+                112.83966587112172,
+                152.45959904534607,
+                252.0396658711217,
+                360.79159904534606,
+            ],
+            ["Part variable moyenne (€/kWh)", 0.1419, 0.19027000000000002, 0.11467000000000001, 0.1576],
+            ["Part variable fourchette basse (€/kWh)", 0.138, 0.1856, 0.10665000000000001, 0.14798],
+            ["Part variable fourchette haute (€/kWh)", 0.15, 0.19999, 0.13034, 0.17639],
+            [],
+            [OCT, "Cuisson/eau chaude", None, "Chauffage"],
+            [None, "HT", "TTC", "HT", "TTC"],
+            [
+                "Abonnement (€/an)",
+                112.83966587112172,
+                152.45959904534607,
+                252.0396658711217,
+                360.79159904534606,
+            ],
+            ["Part variable moyenne (€/kWh)", 0.13194, 0.17832, 0.10464, 0.14557],
+        ],
+        "Historique PRVG moyen": [
+            ["Date", "Prix repère moyen HT (€/MWh)", "Prix repère moyen TTC (€/MWh)"],
+            [OCT, 131.18, 182.88],
+            [NOV, 141.2, 194.9],
+        ],
+    }
+)

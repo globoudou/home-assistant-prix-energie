@@ -18,7 +18,7 @@ from custom_components.prix_energie.const import (
     TRVE_DATASET_API,
 )
 
-from .fixtures import DATASET_JSON, PRVG_HTML, PRVG_XLSX_BLOCKS, TRVE_BASE_CSV, TRVE_HPHC_CSV
+from .fixtures import DATASET_JSON, PRVG_HTML, PRVG_XLSX_CRE, TRVE_BASE_CSV, TRVE_HPHC_CSV
 
 pytestmark = pytest.mark.usefixtures("enable_custom_integrations")
 
@@ -27,7 +27,7 @@ def _mock_sources(aioclient_mock: AiohttpClientMocker) -> None:
     aioclient_mock.get(TRVE_DATASET_API, json=DATASET_JSON)
     aioclient_mock.get("https://example.test/base.csv", text=TRVE_BASE_CSV)
     aioclient_mock.get("https://example.test/hphc.csv", text=TRVE_HPHC_CSV)
-    aioclient_mock.get(PRVG_OPEN_DATA_XLSX, content=PRVG_XLSX_BLOCKS)
+    aioclient_mock.get(PRVG_OPEN_DATA_XLSX, content=PRVG_XLSX_CRE)
     aioclient_mock.get(PRVG_PAGE, text=PRVG_HTML)
 
 
@@ -79,8 +79,8 @@ async def test_full_flow(
     assert val("sensor.maison_electricite_off_peak_price") == "0.162"
     assert val("sensor.maison_electricite_electricity_subscription") == "201.48"
     assert val("binary_sensor.maison_electricite_off_peak_hours") == "off"
-    assert val("sensor.maison_gaz_naturel_gas_price") == "0.155"
-    assert float(val("sensor.maison_gaz_naturel_gas_price_per_m3")) == pytest.approx(0.155 * 11.2)
+    assert val("sensor.maison_gaz_naturel_gas_price") == "0.14557"
+    assert float(val("sensor.maison_gaz_naturel_gas_price_per_m3")) == pytest.approx(0.14557 * 11.2, abs=1e-5)
     assert val("sensor.maison_eau_water_price") == "4.34"
     assert hass.states.get("sensor.maison_gaz_naturel_gas_price").attributes["period"] == "2026-10-01"
 
@@ -217,7 +217,7 @@ async def test_gas_open_data_first(
 ) -> None:
     """The CRE workbook is used; the web page is not requested."""
     freezer.move_to("2026-11-28 12:00:00+01:00")
-    aioclient_mock.get(PRVG_OPEN_DATA_XLSX, content=PRVG_XLSX_BLOCKS)
+    aioclient_mock.get(PRVG_OPEN_DATA_XLSX, content=PRVG_XLSX_CRE)
     aioclient_mock.get(PRVG_PAGE, text=PRVG_HTML)
     await _setup_gas(hass)
     state = hass.states.get(GAS_PRICE)
@@ -246,7 +246,7 @@ async def test_gas_stale_when_sources_broken(
 ) -> None:
     """A grid from a past month kept in cache is flagged as stale."""
     freezer.move_to("2026-11-28 12:00:00+01:00")
-    aioclient_mock.get(PRVG_OPEN_DATA_XLSX, content=PRVG_XLSX_BLOCKS)
+    aioclient_mock.get(PRVG_OPEN_DATA_XLSX, content=PRVG_XLSX_CRE)
     entry = await _setup_gas(hass)
 
     freezer.move_to("2026-12-02 12:00:00+01:00")

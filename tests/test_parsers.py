@@ -117,3 +117,19 @@ def test_prvg_xlsx_invalid():
 
     with pytest.raises(ParseError):
         parse_prvg_xlsx(build_xlsx({"Feuil1": [["rien", 1.0]]}), date(2026, 10, 25))
+
+
+def test_prvg_xlsx_real_cre_layout():
+    """Layout of the real OPEN_DATA_GRDF.xlsx, values rounded like the CRE publishes them."""
+    from .fixtures import PRVG_XLSX_CRE
+
+    oct_grid = parse_prvg_xlsx(PRVG_XLSX_CRE, date(2026, 10, 15))
+    assert (oct_grid.period, oct_grid.for_profile("heating")) == (date(2026, 10, 1), (360.79, 0.14557))
+    nov_grid = parse_prvg_xlsx(PRVG_XLSX_CRE, date(2026, 11, 28))
+    assert nov_grid.for_profile("cooking") == (152.46, 0.19027)
+    assert nov_grid.for_profile("heating") == (360.79, 0.1576)
+    # December is published in advance on "Grilles CP" only.
+    dec_grid = parse_prvg_xlsx(PRVG_XLSX_CRE, date(2026, 12, 2))
+    assert dec_grid.period == date(2026, 12, 1)
+    assert dec_grid.for_profile("heating") == (360.79, 0.16896)
+    assert dec_grid.for_profile("cooking") == (152.46, 0.20155)

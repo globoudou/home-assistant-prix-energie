@@ -498,10 +498,9 @@ def _blocks(rows: list[list]) -> list[GasGrid]:
             continue
         end = i + 1
         while end < min(len(rows), i + 8):
-            labels = " ".join(_norm(c) for c in rows[end][: label_col + 1])
-            if not labels.strip() or _norm(
-                rows[end][label_col] if len(rows[end]) > label_col else ""
-            ).startswith("abonnement"):
+            # Labels are text: an empty or date cell starts the next block.
+            label = rows[end][label_col] if len(rows[end]) > label_col else None
+            if not isinstance(label, str) or _norm(label).startswith("abonnement"):
                 break
             end += 1
         width = max(len(r) for r in rows[i:end]) - label_col
@@ -607,8 +606,38 @@ def _sheet_priority(name: str) -> int:
     return 3
 
 
+def _published_month(sheets: dict[str, list[list]]) -> date | None:
+    """Month of the latest published grid ("Grilles tarifaires TTC prix repère au 1er décembre 2026")."""
+    for rows in sheets.values():
+        for row in rows[:6]:
+            for cell in row:
+                if isinstance(cell, str) and "prix repere au" in _norm(cell):
+                    if month := _month_in(cell):
+                        return month
+    return None
+
+
+def _rounded(grid: GasGrid) -> GasGrid:
+    """Round like the CRE publishes its grids (€/year to the cent, €/kWh to 5 decimals)."""
+    for attr, digits in (
+        ("cooking_subscription", 2),
+        ("heating_subscription", 2),
+        ("cooking_kwh", 5),
+        ("heating_kwh", 5),
+    ):
+        if (value := getattr(grid, attr)) is not None:
+            setattr(grid, attr, round(value, digits))
+    return grid
+
+
 def parse_prvg_xlsx(raw: bytes, today: date) -> GasGrid:
-    """Extract the grid that applies to ``today`` from the CRE open data workbook."""
+    """Extract the grid that applies to ``today`` from the CRE open data workbook.
+
+    Past and current grids are on the "Historique grilles" sheet (one block per
+    month). The next month's grid is published around the 10th, first on the
+    "Grilles CP" sheet only (undated block), dated by the title of the
+    "Grille tarifaire TTC" sheet.
+    """
     from .xlsx import XlsxError, read_xlsx
 
     try:
@@ -616,12 +645,31 @@ def parse_prvg_xlsx(raw: bytes, today: date) -> GasGrid:
     except XlsxError as err:
         raise ParseError(str(err)) from err
 
+    history: list[GasGrid] = []
+    history_sheet = None
     for name in sorted(sheets, key=_sheet_priority):
         rows = sheets[name]
         width = max((len(r) for r in rows), default=0)
         transposed = [[r[c] if c < len(r) else None for r in rows] for c in range(width)]
         for grids in (_blocks(rows), _columns(rows), _columns(transposed)):
-            dated = [g for g in grids if g.period is not None]
-            if dated:
-                return _pick_grid(dated, today)
-    raise ParseError("no gas reference price grid found in the workbook")
+            history = [g for g in grids if g.period is not None]
+            if history:
+                history_sheet = name
+                break
+        if history:
+            break
+
+    published = _published_month(sheets)
+    if published and all(g.period != published for g in history):
+        for name, rows in sheets.items():
+            if name == history_sheet:
+                continue
+            undated = [g for g in _blocks(rows) if g.period is None]
+            if len(undated) == 1:
+                undated[0].period = published
+                history.append(undated[0])
+                break
+
+    if not history:
+        raise ParseError("no gas reference price grid found in the workbook")
+    return _rounded(_pick_grid(history, today))
