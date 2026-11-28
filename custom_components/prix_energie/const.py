@@ -33,6 +33,17 @@ PRVG_PAGE: Final = (
     "prix-repere-de-vente-de-gaz-naturel-a-destination-des-clients-residentiels.html"
 )
 
+# Water prices: dataset built every Saturday from the SISPEA open data by the
+# repository workflow (.github/workflows/water-prices.yml), read on Sunday evening.
+WATER_DATA_URL: Final = "https://raw.githubusercontent.com/globoudou/home-assistant-prix-energie/water-data"
+WATER_REFRESH_WEEKDAY: Final = 6  # Sunday
+WATER_REFRESH_HOUR: Final = 20
+WATER_REFRESH_MINUTE: Final = 17
+WATER_MAX_AGE: Final = timedelta(days=8)  # missed Sunday (instance off): fetch anyway
+WATER_STALE_AGE: Final = timedelta(days=21)  # dataset not rebuilt for 3 weeks
+# Commune search (API Découpage administratif, Etalab).
+GEO_API_URL: Final = "https://geo.api.gouv.fr"
+
 # --- Config keys -------------------------------------------------------------
 CONF_ENERGIES: Final = "energies"
 ENERGY_ELEC: Final = "electricity"
@@ -64,6 +75,17 @@ CONF_GAS_COEF: Final = "gas_kwh_per_m3"
 # Water
 CONF_WATER_PRICE: Final = "water_price_m3"
 CONF_WATER_SUBSCRIPTION: Final = "water_subscription"
+CONF_WATER_SOURCE: Final = "water_source"
+CONF_WATER_SEARCH: Final = "water_search"
+CONF_WATER_SEWERAGE: Final = "water_sewerage"
+CONF_WATER_AREA: Final = "water_area"  # commune:<insee> | department:<code> | region:<code>
+CONF_WATER_AREA_NAME: Final = "water_area_name"
+CONF_WATER_DEPARTMENT: Final = "water_department"
+CONF_WATER_REGION: Final = "water_region"
+AREA_COMMUNE: Final = "commune"
+AREA_DEPARTMENT: Final = "department"
+AREA_REGION: Final = "region"
+AREA_NATIONAL: Final = "national"
 
 SOURCE_REGULATED: Final = "regulated"  # TRVE (elec) / PRVG (gas)
 SOURCE_CUSTOM: Final = "custom"

@@ -13,6 +13,7 @@ from pytest_homeassistant_custom_component.test_util.aiohttp import AiohttpClien
 
 from custom_components.prix_energie.const import (
     DOMAIN,
+    GEO_API_URL,
     PRVG_OPEN_DATA_XLSX,
     PRVG_PAGE,
     TRVE_DATASET_API,
@@ -29,6 +30,7 @@ def _mock_sources(aioclient_mock: AiohttpClientMocker) -> None:
     aioclient_mock.get("https://example.test/hphc.csv", text=TRVE_HPHC_CSV)
     aioclient_mock.get(PRVG_OPEN_DATA_XLSX, content=PRVG_XLSX_CRE)
     aioclient_mock.get(PRVG_PAGE, text=PRVG_HTML)
+    aioclient_mock.get(f"{GEO_API_URL}/communes", json=[])  # home location outside France
 
 
 async def test_full_flow(
@@ -66,7 +68,8 @@ async def test_full_flow(
     )
     assert result["step_id"] == "water"
     result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {"water_price_m3": 4.34, "water_subscription": 60}
+        result["flow_id"],
+        {"water_source": "custom", "water_sewerage": True, "water_price_m3": 4.34, "water_subscription": 60},
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["data"]["elec_power_kva"] == 6
@@ -142,8 +145,9 @@ async def test_not_ready_without_data(hass: HomeAssistant, aioclient_mock: Aioht
     assert entry.state is config_entries.ConfigEntryState.SETUP_RETRY
 
 
-async def test_custom_prices_and_options(hass: HomeAssistant) -> None:
+async def test_custom_prices_and_options(hass: HomeAssistant, aioclient_mock: AiohttpClientMocker) -> None:
     """Custom prices need no network; options flow updates them."""
+    aioclient_mock.get(f"{GEO_API_URL}/communes", json=[])
     entry = MockConfigEntry(
         domain=DOMAIN,
         title="Maison",
@@ -170,7 +174,9 @@ async def test_custom_prices_and_options(hass: HomeAssistant) -> None:
         result["flow_id"],
         {"elec_source": "custom", "elec_option": "base", "elec_power_kva": "6", "elec_custom_base": 0.21},
     )
-    result = await hass.config_entries.options.async_configure(result["flow_id"], {"water_price_m3": 3.9})
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"water_source": "custom", "water_sewerage": True, "water_price_m3": 3.9}
+    )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     await hass.async_block_till_done()
     assert hass.states.get("sensor.maison_electricite_electricity_price").state == "0.21"
@@ -192,7 +198,7 @@ async def test_card_is_served(hass: HomeAssistant) -> None:
     config = hass.http.async_register_static_paths.call_args[0][0][0]
     assert config.url_path == "/prix_energie/prix-energie-card.js"
     assert config.path.endswith("frontend/prix-energie-card.js")
-    assert add_js.call_args[0][1] == "/prix_energie/prix-energie-card.js?v=1.3.0"
+    assert add_js.call_args[0][1] == "/prix_energie/prix-energie-card.js?v=1.4.0"
 
 
 GAS_ENTRY = {

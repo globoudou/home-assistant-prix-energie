@@ -47,13 +47,26 @@
       },
       "water": {
         "title": "Eau",
-        "description": "Aucune source nationale fiable : saisissez le prix de votre facture d'eau (TTC, eau potable + assainissement).",
+        "description": "Prix automatique : open data SISPEA (observatoire des services d'eau et d'assainissement), prix TTC au m³ pour 120 m³/an abonnement compris, mis à jour chaque dimanche soir. Sinon, saisissez le prix de votre facture.",
         "data": {
+          "water_source": "Source des prix",
+          "water_search": "Commune (nom ou code postal)",
+          "water_sewerage": "Raccordé à l'assainissement collectif",
           "water_price_m3": "Prix de l'eau (€/m³)",
           "water_subscription": "Abonnement annuel (€/an TTC)"
         },
         "data_description": {
-          "water_price_m3": "Prix total au m³ de votre facture."
+          "water_search": "Pré-rempli avec la commune de la localisation de Home Assistant. Laissez vide pour l'utiliser.",
+          "water_sewerage": "Ajoute le prix de l'assainissement collectif à celui de l'eau potable.",
+          "water_price_m3": "Uniquement avec vos propres prix : prix total au m³ de votre facture.",
+          "water_subscription": "Uniquement avec vos propres prix."
+        }
+      },
+      "water_area": {
+        "title": "Eau : zone",
+        "description": "Choisissez votre commune. Si elle n'a pas publié son prix, la moyenne du département, puis de la région, puis nationale est utilisée. Vous pouvez aussi choisir directement une moyenne.",
+        "data": {
+          "water_area": "Zone"
         }
       }
     },
@@ -61,7 +74,9 @@
       "invalid_schedule": "Format invalide, attendu HH:MM-HH:MM[, HH:MM-HH:MM]",
       "price_required": "Obligatoire avec vos propres prix",
       "no_energy": "Choisissez au moins une énergie",
-      "invalid_coef": "Doit être supérieur à 0"
+      "invalid_coef": "Doit être supérieur à 0",
+      "no_commune": "Aucune commune trouvée",
+      "cannot_connect": "geo.api.gouv.fr est injoignable, réessayez plus tard"
     }
   },
   "options": {
@@ -110,13 +125,26 @@
       },
       "water": {
         "title": "Eau",
-        "description": "Aucune source nationale fiable : saisissez le prix de votre facture d'eau (TTC, eau potable + assainissement).",
+        "description": "Prix automatique : open data SISPEA (observatoire des services d'eau et d'assainissement), prix TTC au m³ pour 120 m³/an abonnement compris, mis à jour chaque dimanche soir. Sinon, saisissez le prix de votre facture.",
         "data": {
+          "water_source": "Source des prix",
+          "water_search": "Commune (nom ou code postal)",
+          "water_sewerage": "Raccordé à l'assainissement collectif",
           "water_price_m3": "Prix de l'eau (€/m³)",
           "water_subscription": "Abonnement annuel (€/an TTC)"
         },
         "data_description": {
-          "water_price_m3": "Prix total au m³ de votre facture."
+          "water_search": "Pré-rempli avec la commune de la localisation de Home Assistant. Laissez vide pour l'utiliser.",
+          "water_sewerage": "Ajoute le prix de l'assainissement collectif à celui de l'eau potable.",
+          "water_price_m3": "Uniquement avec vos propres prix : prix total au m³ de votre facture.",
+          "water_subscription": "Uniquement avec vos propres prix."
+        }
+      },
+      "water_area": {
+        "title": "Eau : zone",
+        "description": "Choisissez votre commune. Si elle n'a pas publié son prix, la moyenne du département, puis de la région, puis nationale est utilisée. Vous pouvez aussi choisir directement une moyenne.",
+        "data": {
+          "water_area": "Zone"
         }
       }
     },
@@ -124,7 +152,9 @@
       "invalid_schedule": "Format invalide, attendu HH:MM-HH:MM[, HH:MM-HH:MM]",
       "price_required": "Obligatoire avec vos propres prix",
       "no_energy": "Choisissez au moins une énergie",
-      "invalid_coef": "Doit être supérieur à 0"
+      "invalid_coef": "Doit être supérieur à 0",
+      "no_commune": "Aucune commune trouvée",
+      "cannot_connect": "geo.api.gouv.fr est injoignable, réessayez plus tard"
     }
   },
   "selector": {
@@ -157,6 +187,12 @@
       "options": {
         "cooking": "Cuisson / eau chaude",
         "heating": "Chauffage"
+      }
+    },
+    "water_source": {
+      "options": {
+        "regulated": "Open data SISPEA (automatique)",
+        "custom": "Mes propres prix"
       }
     }
   },

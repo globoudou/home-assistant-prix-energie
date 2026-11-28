@@ -3,14 +3,16 @@
 from __future__ import annotations
 
 import logging
+from datetime import datetime
 from pathlib import Path
 
 from homeassistant.const import Platform
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.event import async_track_time_change
 from homeassistant.helpers.typing import ConfigType
 
-from .const import DOMAIN
+from .const import DOMAIN, WATER_REFRESH_HOUR, WATER_REFRESH_MINUTE, WATER_REFRESH_WEEKDAY
 from .coordinator import PrixEnergieConfigEntry, PrixEnergieCoordinator
 
 _LOGGER = logging.getLogger(__name__)
@@ -46,6 +48,18 @@ async def async_setup_entry(hass: HomeAssistant, entry: PrixEnergieConfigEntry) 
     coordinator = PrixEnergieCoordinator(hass, entry)
     await coordinator.async_config_entry_first_refresh()
     entry.runtime_data = coordinator
+
+    @callback
+    def _sunday_evening(now: datetime) -> None:
+        if now.weekday() == WATER_REFRESH_WEEKDAY:
+            coordinator.request_water_refresh()
+
+    # The water dataset is rebuilt on Saturday: read it on Sunday evening.
+    entry.async_on_unload(
+        async_track_time_change(
+            hass, _sunday_evening, hour=WATER_REFRESH_HOUR, minute=WATER_REFRESH_MINUTE, second=0
+        )
+    )
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     entry.async_on_unload(entry.add_update_listener(_async_reload))
     return True

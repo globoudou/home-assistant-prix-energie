@@ -30,7 +30,13 @@ from .const import (
     CONF_GAS_PROFILE,
     CONF_GAS_SOURCE,
     CONF_GAS_SUBSCRIPTION,
+    CONF_WATER_AREA,
+    CONF_WATER_AREA_NAME,
+    CONF_WATER_DEPARTMENT,
     CONF_WATER_PRICE,
+    CONF_WATER_REGION,
+    CONF_WATER_SEWERAGE,
+    CONF_WATER_SOURCE,
     CONF_WATER_SUBSCRIPTION,
     DEFAULT_GAS_COEF,
     DOMAIN,
@@ -43,11 +49,15 @@ from .const import (
     OPTION_BASE,
     PRVG_OPEN_DATA_XLSX,
     PRVG_PAGE,
+    SOURCE_CUSTOM,
     SOURCE_REGULATED,
     STORAGE_VERSION,
     TRVE_BASE_FALLBACK_CSV,
     TRVE_DATASET_API,
     UPDATE_INTERVAL,
+    WATER_DATA_URL,
+    WATER_MAX_AGE,
+    WATER_STALE_AGE,
 )
 from .parsers import (
     ParseError,
@@ -56,6 +66,7 @@ from .parsers import (
     parse_prvg_xlsx,
     parse_trve_csv,
 )
+from .water import AREA_COMMUNE, department_of, resolve, split_area, trim
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -106,6 +117,16 @@ class WaterPrices:
 
     m3: float | None
     subscription: float | None
+    source: str = "custom"
+    drinking: float | None = None
+    sewerage: float | None = None
+    level: str | None = None  # commune | department | region | national
+    levels: dict[str, str] | None = None
+    area_name: str | None = None
+    years: dict[str, int] | None = None
+    services: dict[str, str] | None = None
+    generated: str | None = None
+    stale: bool = False
 
 
 @dataclass
@@ -137,6 +158,7 @@ class PrixEnergieCoordinator(DataUpdateCoordinator[PriceData]):
         self._store: Store[dict[str, Any]] = Store(hass, STORAGE_VERSION, f"{DOMAIN}.{entry.entry_id}")
         self._cache: dict[str, Any] = {}
         self._cache_loaded = False
+        self._water_due = False
 
     @property
     def conf(self) -> dict[str, Any]:
@@ -238,6 +260,35 @@ class PrixEnergieCoordinator(DataUpdateCoordinator[PriceData]):
         }
 
     # ----------------------------------------------------------------- update
+    def request_water_refresh(self) -> None:
+        """Weekly refresh (Sunday evening, after the Saturday dataset build)."""
+        self._water_due = True
+        self.hass.async_create_task(self.async_request_refresh())
+
+    def _water_needed(self, conf: dict[str, Any]) -> bool:
+        cached = self._cache.get("water") or {}
+        if self._water_due or cached.get("area") != conf.get(CONF_WATER_AREA):
+            return True
+        fetched = dt_util.parse_datetime(cached.get("fetched") or "")
+        return fetched is None or dt_util.utcnow() - fetched > WATER_MAX_AGE
+
+    async def _fetch_water(self, conf: dict[str, Any]) -> dict[str, Any]:
+        """Summary + the configured commune from the dataset published by the workflow."""
+        area = conf[CONF_WATER_AREA]
+        kind, code = split_area(area)
+        summary = await self._get_json(f"{WATER_DATA_URL}/summary.json")
+        communes: dict[str, Any] = {}
+        if kind == AREA_COMMUNE:
+            try:
+                dep_file = await self._get_json(f"{WATER_DATA_URL}/dep/{department_of(code)}.json")
+                communes = dep_file.get("communes") or {}
+            except aiohttp.ClientResponseError as err:
+                if err.status != 404:  # 404: no commune of this department in SISPEA
+                    raise
+        trimmed = trim(summary, communes, area, conf.get(CONF_WATER_DEPARTMENT), conf.get(CONF_WATER_REGION))
+        trimmed["fetched"] = dt_util.utcnow().isoformat()
+        return trimmed
+
     async def _async_update_data(self) -> PriceData:
         if not self._cache_loaded:
             self._cache = await self._store.async_load() or {}
@@ -254,6 +305,14 @@ class PrixEnergieCoordinator(DataUpdateCoordinator[PriceData]):
             tasks[f"trve_{option}_{power}"] = self._fetch_trve(option, power, today)
         if ENERGY_GAS in self.energies and conf.get(CONF_GAS_SOURCE) == SOURCE_REGULATED:
             tasks["prvg"] = self._fetch_prvg(today)
+        if (
+            ENERGY_WATER in self.energies
+            and conf.get(CONF_WATER_SOURCE) == SOURCE_REGULATED
+            and conf.get(CONF_WATER_AREA)
+            and self._water_needed(conf)
+        ):
+            tasks["water"] = self._fetch_water(conf)
+            self._water_due = False
 
         if tasks:
             results = await asyncio.gather(*tasks.values(), return_exceptions=True)
@@ -262,6 +321,8 @@ class PrixEnergieCoordinator(DataUpdateCoordinator[PriceData]):
                 if isinstance(result, BaseException):
                     _LOGGER.warning("Update of %s failed: %s", key, result)
                     errors[key] = str(result)
+                    if key == "water":  # retry at the next update (every 6 hours)
+                        self._water_due = True
                 else:
                     self._cache[key] = result
                     changed = True
@@ -274,10 +335,7 @@ class PrixEnergieCoordinator(DataUpdateCoordinator[PriceData]):
         if ENERGY_GAS in self.energies:
             data.gas = self._gas_prices(conf)
         if ENERGY_WATER in self.energies:
-            data.water = WaterPrices(
-                m3=conf.get(CONF_WATER_PRICE),
-                subscription=conf.get(CONF_WATER_SUBSCRIPTION),
-            )
+            data.water = self._water_prices(conf)
 
         missing = (
             data.electricity is not None
@@ -285,7 +343,10 @@ class PrixEnergieCoordinator(DataUpdateCoordinator[PriceData]):
             and data.electricity.subscription is None
             and data.electricity.base is None
             and data.electricity.hp is None
-        ) or (data.gas is not None and data.gas.source == SOURCE_REGULATED and data.gas.kwh is None)
+        ) or (
+            (data.gas is not None and data.gas.source == SOURCE_REGULATED and data.gas.kwh is None)
+            or (data.water is not None and data.water.source == SOURCE_REGULATED and data.water.m3 is None)
+        )
         if missing and errors:
             raise UpdateFailed("; ".join(errors.values()))
         return data
@@ -339,3 +400,26 @@ class PrixEnergieCoordinator(DataUpdateCoordinator[PriceData]):
             kwh=conf.get(CONF_GAS_PRICE),
             kwh_per_m3=coef,
         )
+
+    def _water_prices(self, conf: dict[str, Any]) -> WaterPrices:
+        # Entries created before 1.4.0 have no source: they used a custom price.
+        if conf.get(CONF_WATER_SOURCE, SOURCE_CUSTOM) != SOURCE_REGULATED:
+            return WaterPrices(m3=conf.get(CONF_WATER_PRICE), subscription=conf.get(CONF_WATER_SUBSCRIPTION))
+        cached = self._cache.get("water") or {}
+        prices = WaterPrices(
+            m3=None, subscription=None, source=SOURCE_REGULATED, area_name=conf.get(CONF_WATER_AREA_NAME)
+        )
+        if cached.get("area") != conf.get(CONF_WATER_AREA):
+            return prices
+        result = resolve(cached, bool(conf.get(CONF_WATER_SEWERAGE, True)))
+        generated = dt_util.parse_datetime(cached.get("generated") or "")
+        prices.m3 = result.total
+        prices.drinking = result.drinking
+        prices.sewerage = result.sewerage
+        prices.level = result.level
+        prices.levels = result.levels
+        prices.years = result.years
+        prices.services = result.services
+        prices.generated = cached.get("generated")
+        prices.stale = generated is not None and dt_util.utcnow() - generated > WATER_STALE_AGE
+        return prices

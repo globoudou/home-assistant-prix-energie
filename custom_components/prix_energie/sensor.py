@@ -16,7 +16,7 @@ from homeassistant.const import CURRENCY_EURO, UnitOfEnergy, UnitOfVolume
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .const import ENERGY_ELEC, ENERGY_GAS, ENERGY_WATER, OPTION_BASE, OPTION_HPHC
+from .const import ENERGY_ELEC, ENERGY_GAS, ENERGY_WATER, OPTION_BASE, OPTION_HPHC, SOURCE_REGULATED
 from .coordinator import PriceData, PrixEnergieConfigEntry, PrixEnergieCoordinator
 from .entity import OffPeakMixin, PrixEnergieEntity
 
@@ -135,6 +135,7 @@ async def async_setup_entry(
     coordinator = entry.runtime_data
     energies = coordinator.energies
     option = coordinator.data.electricity.option if coordinator.data.electricity else None
+    water = coordinator.data.water
 
     entities: list[SensorEntity] = []
     if ENERGY_ELEC in energies:
@@ -143,6 +144,9 @@ async def async_setup_entry(
         if desc.energy not in energies:
             continue
         if desc.elec_options and option not in desc.elec_options:
+            continue
+        # SISPEA prices include the subscription (price per m³ for 120 m³).
+        if desc.key == "water_subscription" and water and water.source == SOURCE_REGULATED:
             continue
         entities.append(PriceSensor(coordinator, desc))
     async_add_entities(entities)
@@ -191,6 +195,26 @@ class PriceSensor(PrixEnergieEntity, SensorEntity):
                 attrs["data_source"] = data.gas.data_source
             if data.gas.stale:
                 attrs["stale"] = True
+        elif self.energy == ENERGY_WATER and data.water:
+            water = data.water
+            attrs = {"source": water.source}
+            if water.source == SOURCE_REGULATED:
+                attrs.update(
+                    {
+                        "area": water.area_name,
+                        "level": water.level,
+                        "drinking_water": water.drinking,
+                        "sewerage": water.sewerage,
+                        "levels": water.levels,
+                        "years": water.years,
+                        "services": water.services,
+                        "dataset_date": water.generated,
+                        "subscription_included": True,
+                    }
+                )
+                attrs = {k: v for k, v in attrs.items() if v not in (None, {})}
+                if water.stale:
+                    attrs["stale"] = True
         if self.entity_description.device_class == SensorDeviceClass.MONETARY:
             value = self.native_value
             if value is not None:

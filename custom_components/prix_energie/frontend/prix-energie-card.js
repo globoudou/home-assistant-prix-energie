@@ -34,6 +34,11 @@ const I18N = {
     stale: "Tarif possiblement périmé",
     error: "Dernière mise à jour en échec",
     none: "Aucune entité Prix Énergie FR trouvée.",
+    sispea: "SISPEA",
+    drinking: "Eau potable",
+    sewerage: "Assainissement",
+    levels: { department: "moyenne départementale", region: "moyenne régionale", national: "moyenne nationale" },
+    exercise: "exercice",
   },
   en: {
     title: "Energy prices",
@@ -53,6 +58,11 @@ const I18N = {
     stale: "Tariff may be outdated",
     error: "Last update failed",
     none: "No Prix Énergie FR entity found.",
+    sispea: "SISPEA",
+    drinking: "Drinking water",
+    sewerage: "Sewerage",
+    levels: { department: "department average", region: "region average", national: "national average" },
+    exercise: "year",
   },
 };
 
@@ -176,7 +186,13 @@ class PrixEnergieCard extends HTMLElement {
     const a = s.attributes;
     const t = this._t;
     const bits = [];
-    if (a.source === "regulated") bits.push(energy === "gas" ? t.reference : t.regulated);
+    if (a.source === "regulated" && energy === "water") {
+      bits.push(t.sispea);
+      if (a.area) bits.push(a.area);
+      if (a.level && a.level !== "commune" && t.levels[a.level]) bits.push(t.levels[a.level]);
+      const years = Object.values(a.years || {});
+      if (years.length) bits.push(`${t.exercise} ${Math.max(...years)}`);
+    } else if (a.source === "regulated") bits.push(energy === "gas" ? t.reference : t.regulated);
     else if (a.source === "custom") bits.push(t.custom);
     if (a.valid_from) bits.push(`${t.since} ${this._date(a.valid_from)}`);
     if (a.period && /^\d{4}-\d{2}-\d{2}$/.test(a.period))
@@ -225,10 +241,24 @@ class PrixEnergieCard extends HTMLElement {
   }
 
   _water(e) {
+    const t = this._t;
+    const s = this._state(e.water_price);
+    const a = (s && s.attributes) || {};
+    const fmt = (v) =>
+      new Intl.NumberFormat(this._hass.locale?.language || this._hass.language, {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+      }).format(v);
+    const parts = [];
+    if (typeof a.drinking_water === "number") parts.push(`${t.drinking} ${fmt(a.drinking_water)}`);
+    if (typeof a.sewerage === "number") parts.push(`${t.sewerage} ${fmt(a.sewerage)}`);
     return `
       <div class="main">${this._value(e.water_price, 2, "big")}</div>
-      ${this._subscription(e.water_subscription)}`;
+      ${parts.length > 1 ? `<div class="meta">${esc(parts.join(" + "))} €/m³</div>` : ""}
+      ${this._subscription(e.water_subscription)}
+      ${this._footer(e.water_price, "water")}`;
   }
+
 
   _render(groups = this._groups()) {
     if (!this._config || !this._hass) return;
