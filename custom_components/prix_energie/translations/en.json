@@ -47,13 +47,26 @@
       },
       "water": {
         "title": "Water",
-        "description": "No national open data source is reliable enough: enter the price on your water bill (all taxes included, drinking water + sewage).",
+        "description": "Automatic price: SISPEA open data (French observatory of water services), price per m³ incl. taxes for 120 m³/year, subscription included, updated every Sunday evening. Otherwise enter the price on your bill.",
         "data": {
+          "water_source": "Price source",
+          "water_search": "Commune (name or postcode)",
+          "water_sewerage": "Connected to collective sewerage",
           "water_price_m3": "Water price (€/m³)",
           "water_subscription": "Annual subscription (€/year, incl. taxes)"
         },
         "data_description": {
-          "water_price_m3": "Total price per m³ on your bill."
+          "water_search": "Pre-filled with the commune of your Home Assistant location. Leave empty to use it.",
+          "water_sewerage": "Adds the sewerage price (assainissement collectif) to drinking water.",
+          "water_price_m3": "Only with your own price: total price per m³ on your bill.",
+          "water_subscription": "Only with your own price."
+        }
+      },
+      "water_area": {
+        "title": "Water: area",
+        "description": "Choose your commune. If it has not published its price, the department, then the region, then the national average is used. You can also choose an average directly.",
+        "data": {
+          "water_area": "Area"
         }
       }
     },
@@ -61,7 +74,9 @@
       "invalid_schedule": "Invalid format, expected HH:MM-HH:MM[, HH:MM-HH:MM]",
       "price_required": "Required with your own prices",
       "no_energy": "Select at least one energy",
-      "invalid_coef": "Must be greater than 0"
+      "invalid_coef": "Must be greater than 0",
+      "no_commune": "No commune found",
+      "cannot_connect": "geo.api.gouv.fr cannot be reached, try again later"
     }
   },
   "options": {
@@ -110,13 +125,26 @@
       },
       "water": {
         "title": "Water",
-        "description": "No national open data source is reliable enough: enter the price on your water bill (all taxes included, drinking water + sewage).",
+        "description": "Automatic price: SISPEA open data (French observatory of water services), price per m³ incl. taxes for 120 m³/year, subscription included, updated every Sunday evening. Otherwise enter the price on your bill.",
         "data": {
+          "water_source": "Price source",
+          "water_search": "Commune (name or postcode)",
+          "water_sewerage": "Connected to collective sewerage",
           "water_price_m3": "Water price (€/m³)",
           "water_subscription": "Annual subscription (€/year, incl. taxes)"
         },
         "data_description": {
-          "water_price_m3": "Total price per m³ on your bill."
+          "water_search": "Pre-filled with the commune of your Home Assistant location. Leave empty to use it.",
+          "water_sewerage": "Adds the sewerage price (assainissement collectif) to drinking water.",
+          "water_price_m3": "Only with your own price: total price per m³ on your bill.",
+          "water_subscription": "Only with your own price."
+        }
+      },
+      "water_area": {
+        "title": "Water: area",
+        "description": "Choose your commune. If it has not published its price, the department, then the region, then the national average is used. You can also choose an average directly.",
+        "data": {
+          "water_area": "Area"
         }
       }
     },
@@ -124,7 +152,9 @@
       "invalid_schedule": "Invalid format, expected HH:MM-HH:MM[, HH:MM-HH:MM]",
       "price_required": "Required with your own prices",
       "no_energy": "Select at least one energy",
-      "invalid_coef": "Must be greater than 0"
+      "invalid_coef": "Must be greater than 0",
+      "no_commune": "No commune found",
+      "cannot_connect": "geo.api.gouv.fr cannot be reached, try again later"
     }
   },
   "selector": {
@@ -157,6 +187,12 @@
       "options": {
         "cooking": "Cooking / hot water",
         "heating": "Heating"
+      }
+    },
+    "water_source": {
+      "options": {
+        "regulated": "SISPEA open data (automatic)",
+        "custom": "My own price"
       }
     }
   },

@@ -26,7 +26,14 @@ from .const import (
     CONF_GAS_SUBSCRIPTION,
     CONF_HC_ENTITY,
     CONF_HC_SCHEDULE,
+    CONF_WATER_AREA,
+    CONF_WATER_AREA_NAME,
+    CONF_WATER_DEPARTMENT,
     CONF_WATER_PRICE,
+    CONF_WATER_REGION,
+    CONF_WATER_SEARCH,
+    CONF_WATER_SEWERAGE,
+    CONF_WATER_SOURCE,
     CONF_WATER_SUBSCRIPTION,
     DEFAULT_GAS_COEF,
     DEFAULT_HC_SCHEDULE,
@@ -42,6 +49,7 @@ from .const import (
     SOURCE_CUSTOM,
     SOURCE_REGULATED,
 )
+from .geo import Commune, GeoError, async_commune_at, async_search_communes
 from .schedule import ScheduleError, parse_schedule
 
 ENERGY_STEPS = (ENERGY_ELEC, ENERGY_GAS, ENERGY_WATER)
@@ -128,12 +136,52 @@ def _gas_schema(d: dict[str, Any]) -> vol.Schema:
 def _water_schema(d: dict[str, Any]) -> vol.Schema:
     return vol.Schema(
         {
-            vol.Required(CONF_WATER_PRICE, description={"suggested_value": d.get(CONF_WATER_PRICE)}): _number(
-                "any", "€/m³", 50
+            vol.Required(CONF_WATER_SOURCE, default=d.get(CONF_WATER_SOURCE, SOURCE_REGULATED)): _select(
+                [SOURCE_REGULATED, SOURCE_CUSTOM], CONF_WATER_SOURCE
             ),
+            _opt(CONF_WATER_SEARCH, d): str,
+            vol.Required(CONF_WATER_SEWERAGE, default=d.get(CONF_WATER_SEWERAGE, True)): bool,
+            _opt(CONF_WATER_PRICE, d): _number("any", "€/m³", 50),
             _opt(CONF_WATER_SUBSCRIPTION, d): _number(0.01, "€/an"),
         }
     )
+
+
+AREA_LABELS = {
+    "fr": {
+        "department": "Moyenne du département : {name} ({code})",
+        "region": "Moyenne de la région : {name}",
+    },
+    "en": {"department": "Department average: {name} ({code})", "region": "Region average: {name}"},
+}
+
+
+def _area_options(communes: list[Commune], language: str) -> list[selector.SelectOptionDict]:
+    """Communes found, then the averages of their departments and regions."""
+    labels = AREA_LABELS.get(language.split("-")[0], AREA_LABELS["en"])
+    options = [
+        selector.SelectOptionDict(
+            value=f"commune:{c.code}",
+            label=f"{c.name} ({c.postcode or c.code}) · {c.department_name or c.department}",
+        )
+        for c in communes
+    ]
+    departments = {c.department: c for c in communes if c.department}
+    regions = {c.region: c for c in communes if c.region}
+    for code, c in list(departments.items())[:3]:
+        options.append(
+            selector.SelectOptionDict(
+                value=f"department:{code}",
+                label=labels["department"].format(name=c.department_name or code, code=code),
+            )
+        )
+    for code, c in list(regions.items())[:2]:
+        options.append(
+            selector.SelectOptionDict(
+                value=f"region:{code}", label=labels["region"].format(name=c.region_name or code)
+            )
+        )
+    return options
 
 
 def _validate_elec(data: dict[str, Any]) -> dict[str, str]:
@@ -232,12 +280,108 @@ class _StepsMixin:
             defaults = self._data
         return self.async_show_form(step_id=ENERGY_GAS, data_schema=_gas_schema(defaults), errors=errors)
 
+    _communes: list[Commune]
+    _home: Commune | None
+
+    async def _home_commune(self) -> Commune | None:
+        """Commune of the Home Assistant location, to pre-fill the search."""
+        if not hasattr(self, "_home"):
+            self._home = None
+            hass = self.hass  # type: ignore[attr-defined]
+            if hass.config.latitude or hass.config.longitude:
+                try:
+                    self._home = await async_commune_at(hass, hass.config.latitude, hass.config.longitude)
+                except GeoError:
+                    self._home = None
+        return self._home
+
     async def async_step_water(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
-        """Water settings."""
+        """Water: source, commune search (pre-filled from the home location)."""
+        errors: dict[str, str] = {}
         if user_input is not None:
-            self._data.update(self._clean(user_input, (CONF_WATER_SUBSCRIPTION,)))
+            data = self._clean(user_input, (CONF_WATER_SUBSCRIPTION, CONF_WATER_PRICE, CONF_WATER_SEARCH))
+            if data[CONF_WATER_SOURCE] == SOURCE_CUSTOM:
+                if data.get(CONF_WATER_PRICE) is None:
+                    errors[CONF_WATER_PRICE] = "price_required"
+                else:
+                    data.pop(CONF_WATER_SEARCH, None)
+                    self._data.update(data)
+                    return await self._goto(ENERGY_WATER)
+            else:
+                search = data.pop(CONF_WATER_SEARCH, None)
+                try:
+                    if search:
+                        self._communes = await async_search_communes(self.hass, search)  # type: ignore[attr-defined]
+                    else:  # empty search: the commune of the home location
+                        home = await self._home_commune()
+                        self._communes = [home] if home else []
+                except GeoError:
+                    errors["base"] = "cannot_connect"
+                else:
+                    if not self._communes:
+                        errors[CONF_WATER_SEARCH] = "no_commune"
+                    else:
+                        # The price comes with the subscription: none on top of it.
+                        data[CONF_WATER_SUBSCRIPTION] = None
+                        self._data.update(data)
+                        return await self.async_step_water_area()
+            defaults = {**self._data, **data, CONF_WATER_SEARCH: user_input.get(CONF_WATER_SEARCH)}
+        else:
+            defaults = dict(self._data)
+            if not defaults.get(CONF_WATER_SEARCH):
+                if defaults.get(CONF_WATER_AREA_NAME) and str(defaults.get(CONF_WATER_AREA, "")).startswith(
+                    "commune:"
+                ):
+                    defaults[CONF_WATER_SEARCH] = defaults[CONF_WATER_AREA].split(":", 1)[1]
+                elif home := await self._home_commune():
+                    defaults[CONF_WATER_SEARCH] = home.postcode or home.name
+        return self.async_show_form(step_id=ENERGY_WATER, data_schema=_water_schema(defaults), errors=errors)
+
+    async def async_step_water_area(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """Water: choose the commune, or a department / region average."""
+        hass = self.hass  # type: ignore[attr-defined]
+        options = _area_options(self._communes, hass.config.language or "en")
+        if user_input is not None and user_input.get(CONF_WATER_AREA) in {o["value"] for o in options}:
+            area = user_input[CONF_WATER_AREA]
+            kind, code = area.split(":", 1)
+            label = next(o["label"] for o in options if o["value"] == area)
+            if kind == "commune":
+                commune = next(c for c in self._communes if c.code == code)
+                department, region = commune.department, commune.region
+                label = label.split(" · ")[0]
+            elif kind == "department":
+                commune = next(c for c in self._communes if c.department == code)
+                department, region = code, commune.region
+            else:
+                department, region = None, code
+            self._data.update(
+                {
+                    CONF_WATER_AREA: area,
+                    CONF_WATER_AREA_NAME: label,
+                    CONF_WATER_DEPARTMENT: department,
+                    CONF_WATER_REGION: region,
+                }
+            )
             return await self._goto(ENERGY_WATER)
-        return self.async_show_form(step_id=ENERGY_WATER, data_schema=_water_schema(self._data))
+
+        values = [o["value"] for o in options]
+        home = await self._home_commune()
+        default = next(
+            (
+                v
+                for v in (self._data.get(CONF_WATER_AREA), f"commune:{home.code}" if home else None)
+                if v in values
+            ),
+            values[0],
+        )
+        schema = vol.Schema(
+            {
+                vol.Required(CONF_WATER_AREA, default=default): selector.SelectSelector(
+                    selector.SelectSelectorConfig(options=options, mode=selector.SelectSelectorMode.LIST)
+                )
+            }
+        )
+        return self.async_show_form(step_id="water_area", data_schema=schema)
 
 
 class PrixEnergieConfigFlow(_StepsMixin, ConfigFlow, domain=DOMAIN):
